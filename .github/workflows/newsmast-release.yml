@@ -1,0 +1,73 @@
+name: Newsmast release
+
+# Push a tag such as newsmast-v2.26.4-1 to build an image. It is deployed once
+# someone approves the "production" environment.
+on:
+  push:
+    tags:
+      - 'newsmast-v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: newsmast-release
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/thenewsmastfoundation/postiz-app
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        env:
+          TOKEN: ${{ github.token }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and push
+        id: push
+        run: |
+          version="${GITHUB_REF_NAME#newsmast-}"
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]] || { echo "Use a tag like newsmast-v2.26.4-1" >&2; exit 1; }
+          docker build --platform linux/amd64 -f Dockerfile.dev \
+            --build-arg "NEXT_PUBLIC_VERSION=$version" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE:$version" .
+          docker push "$IMAGE:$version"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$version" | cut -d@ -f2)
+          echo "image=$IMAGE:$version@$digest" >> "$GITHUB_OUTPUT"
+          echo "Image: \`$IMAGE:$version@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    permissions: {}
+    steps:
+      # The key can only run newsmast/deploy.sh on the server
+      - name: Deploy
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          TARGET: ${{ secrets.DEPLOY_TARGET }}
+          IMAGE_REF: ${{ needs.build.outputs.image }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
+            "$TARGET" "$IMAGE_REF"
