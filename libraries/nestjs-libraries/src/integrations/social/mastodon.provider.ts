@@ -86,6 +86,10 @@ export class MastodonProvider extends SocialAbstract implements SocialProvider {
       username: '',
     };
   }
+
+  // force_login makes Mastodon always show its approval page, with the account
+  // that is logged in and a log out button. Without it an app the account
+  // approved before is approved silently, so people can't pick another account
   protected generateUrlDynamic(
     customUrl: string,
     state: string,
@@ -93,8 +97,8 @@ export class MastodonProvider extends SocialAbstract implements SocialProvider {
     url: string
   ) {
     return `${customUrl}/oauth/authorize?client_id=${clientId}&response_type=code&redirect_uri=${encodeURIComponent(
-      `${url}/integrations/social/mastodon`
-    )}&scope=${this.scopes.join('+')}&state=${state}`;
+      `${url}/integrations/social/${this.identifier}`
+    )}&scope=${this.scopes.join('+')}&state=${state}&force_login=true`;
   }
 
   async generateAuthUrl() {
@@ -125,7 +129,7 @@ export class MastodonProvider extends SocialAbstract implements SocialProvider {
     form.append('grant_type', 'authorization_code');
     form.append(
       'redirect_uri',
-      `${process.env.FRONTEND_URL}/integrations/social/mastodon`
+      `${process.env.FRONTEND_URL}/integrations/social/${this.identifier}`
     );
     form.append('scope', this.scopes.join(' '));
 

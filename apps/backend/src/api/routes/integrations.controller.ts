@@ -30,6 +30,7 @@ import {
 } from '@gitroom/nestjs-libraries/integrations/social.abstract';
 
 import { timer } from '@gitroom/helpers/utils/timer';
+import { AuthService } from '@gitroom/helpers/auth/auth.service';
 import { TelegramProvider } from '@gitroom/nestjs-libraries/integrations/social/telegram.provider';
 import { MoltbookProvider } from '@gitroom/nestjs-libraries/integrations/social/moltbook.provider';
 import {
@@ -243,6 +244,31 @@ export class IntegrationsController {
     );
   }
 
+  private async getSavedInstanceUrl(
+    org: string,
+    internalId: string,
+    identifier: string
+  ): Promise<string | undefined> {
+    const channel = await this._integrationService.getIntegrationByInternalId(
+      org,
+      internalId
+    );
+    if (
+      !channel?.customInstanceDetails ||
+      channel.providerIdentifier !== identifier
+    ) {
+      return undefined;
+    }
+
+    try {
+      return JSON.parse(
+        AuthService.fixedDecryption(channel.customInstanceDetails)
+      ).instanceUrl;
+    } catch (err) {
+      return undefined;
+    }
+  }
+
   @Get('/social/:integration')
   @CheckPolicies([AuthorizationActions.Create, Sections.CHANNEL])
   async getIntegrationUrl(
@@ -272,15 +298,22 @@ export class IntegrationsController {
       migrateTo || integration
     );
 
-    if (integrationProvider.externalUrl && !externalUrl) {
+    // A reconnect only sends the channel, its server was saved when it connected
+    const instanceUrl =
+      externalUrl ||
+      (refresh && integrationProvider.externalUrl
+        ? await this.getSavedInstanceUrl(org.id, refresh, integration)
+        : undefined);
+
+    if (integrationProvider.externalUrl && !instanceUrl) {
       throw new Error('Missing external url');
     }
 
     try {
       const getExternalUrl = integrationProvider.externalUrl
         ? {
-            ...(await integrationProvider.externalUrl(externalUrl)),
-            instanceUrl: externalUrl,
+            instanceUrl: instanceUrl!,
+            ...(await integrationProvider.externalUrl(instanceUrl!)),
           }
         : undefined;
 

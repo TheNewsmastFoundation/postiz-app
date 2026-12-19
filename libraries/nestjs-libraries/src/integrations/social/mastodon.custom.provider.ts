@@ -12,44 +12,70 @@ import { Integration } from '@prisma/client';
 
 export class MastodonCustomProvider extends MastodonProvider {
   override identifier = 'mastodon-custom';
-  override name = 'M. Instance';
+  override name = 'Mastodon';
   override maxConcurrentJob = 5; // Custom Mastodon instances typically have generous limits
   editor = 'normal' as const;
 
-  async externalUrl(url: string) {
+  // MASTODON_INSTANCES ("https://a.social,https://b.social"): the servers
+  // offered as buttons, people can still type any other one
+  externalUrls() {
+    return (process.env.MASTODON_INSTANCES || '')
+      .split(',')
+      .map((p) => p.trim().replace(/\/+$/, ''))
+      .filter(Boolean);
+  }
+
+  // People type "mastodon.social", a profile link or "@me@mastodon.social":
+  // only the server is kept, always over https
+  private serverUrl(typed: string) {
+    const { host, hostname } = new URL(
+      `https://${typed.trim().replace(/^https?:\/\//i, '')}`
+    );
+    if (!hostname.includes('.')) {
+      throw new Error('Invalid Mastodon server');
+    }
+    return `https://${host}`;
+  }
+
+  async externalUrl(typed: string) {
+    const url = this.serverUrl(typed);
+
     const form = new FormData();
     form.append('client_name', 'Postiz');
     form.append(
       'redirect_uris',
-      `${process.env.FRONTEND_URL}/integrations/social/mastodon`
+      `${process.env.FRONTEND_URL}/integrations/social/${this.identifier}`
     );
     form.append('scopes', this.scopes.join(' '));
     form.append('website', process.env.FRONTEND_URL!);
-    const { client_id, client_secret, ...all } = await (
+    const { client_id, client_secret } = await (
       await fetch(url + '/api/v1/apps', {
         method: 'POST',
         body: form,
+        signal: AbortSignal.timeout(15000),
         // @ts-ignore - undici-only option; blocks SSRF to internal IPs
         dispatcher: getSsrfSafeDispatcher(),
       })
     ).json();
 
+    if (!client_id || !client_secret) {
+      throw new Error(`Could not register an app on ${url}`);
+    }
+
     return {
       client_id,
       client_secret,
+      instanceUrl: url,
     };
   }
-  override async generateAuthUrl(
-    refresh?: string,
-    external?: ClientInformation
-  ) {
+
+  override async generateAuthUrl(external?: ClientInformation) {
     const state = makeSecureId(6);
     const url = this.generateUrlDynamic(
       external?.instanceUrl!,
       state,
       external?.client_id!,
-      process.env.FRONTEND_URL!,
-      refresh
+      process.env.FRONTEND_URL!
     );
 
     return {
@@ -67,12 +93,18 @@ export class MastodonCustomProvider extends MastodonProvider {
     },
     clientInformation?: ClientInformation
   ) {
-    return this.dynamicAuthenticate(
+    const auth = await this.dynamicAuthenticate(
       clientInformation?.client_id!,
       clientInformation?.client_secret!,
       clientInformation?.instanceUrl!,
       params.code
     );
+
+    // "Bob (mastodon.social)", to tell accounts on different servers apart
+    return {
+      ...auth,
+      name: `${auth.name} (${new URL(clientInformation?.instanceUrl!).host})`,
+    };
   }
 
   // The user's instance URL, saved encrypted at connection time. Falls back to

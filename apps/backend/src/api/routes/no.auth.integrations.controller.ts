@@ -322,6 +322,19 @@ export class NoAuthIntegrationsController {
       );
     }
 
+    // Account ids are only unique inside one server: the same id on another
+    // server is another account and must not take over this channel
+    if (existing?.customInstanceDetails && details) {
+      const saved = JSON.parse(
+        AuthService.fixedDecryption(existing.customInstanceDetails)
+      );
+      if (saved.instanceUrl !== JSON.parse(details).instanceUrl) {
+        throw new NotEnoughScopes(
+          'An account with the same id on another server is already connected to this workspace'
+        );
+      }
+    }
+
     // The guard skips this route (no org on the request), and the plan was
     // checked when the auth URL was made, up to an hour ago
     if (!existing) {

@@ -109,8 +109,9 @@ export const AddProviderButton: FC<{
 
 export const UrlModal: FC<{
   gotoUrl(url: string): void;
+  urls?: string[];
 }> = (props) => {
-  const { gotoUrl } = props;
+  const { gotoUrl, urls } = props;
   const methods = useForm({
     mode: 'onChange',
   });
@@ -118,8 +119,37 @@ export const UrlModal: FC<{
   const t = useT();
 
   const submit = useCallback(async (data: FieldValues) => {
-    gotoUrl(data.url);
+    if (data.url?.trim()) {
+      gotoUrl(data.url);
+    }
   }, []);
+  if (urls) {
+    return (
+      <div className="flex flex-col gap-[8px]">
+        {urls.map((url) => (
+          <Button key={url} type="button" onClick={() => gotoUrl(url)}>
+            {url.replace(/^https?:\/\//, '')}
+          </Button>
+        ))}
+        <FormProvider {...methods}>
+          <form
+            className="gap-[8px] flex flex-col pt-[10px]"
+            onSubmit={methods.handleSubmit(submit)}
+          >
+            <Input
+              label={t(
+                'other_server',
+                'Other server, for example mastodon.social'
+              )}
+              name="url"
+            />
+            <Button type="submit">{t('connect', 'Connect')}</Button>
+          </form>
+        </FormProvider>
+      </div>
+    );
+  }
+
   return (
     <div className="rounded-[4px] border border-customColor6 bg-sixth px-[16px] pb-[16px] relative">
       <TopTitle title={`Instance URL`} />
@@ -488,6 +518,7 @@ export const AddProviderComponent: FC<{
     name: string;
     toolTip?: string;
     isExternal: boolean;
+    externalUrls?: string[];
     isWeb3: boolean;
     isChromeExtension?: boolean;
     extensionCookies?: Array<{
@@ -531,7 +562,8 @@ export const AddProviderComponent: FC<{
           defaultValue?: string;
           type: 'text' | 'password';
           hint?: string;
-        }>
+        }>,
+        externalUrls?: string[]
       ) =>
       async () => {
         const onboardingParam = onboarding ? 'onboarding=true' : '';
@@ -663,13 +695,17 @@ export const AddProviderComponent: FC<{
         }
         if (isExternal) {
           modal.openModal({
-            title: 'URL',
+            title: externalUrls
+              ? t('choose_server', 'Choose your server')
+              : 'URL',
             withCloseButton: true,
             ...(isMobile ? { removeLayout: true, fullScreen: true } : {}),
             classNames: {
               modal: 'bg-transparent text-textColor',
             },
-            children: <UrlModal gotoUrl={gotoIntegration} />,
+            children: (
+              <UrlModal gotoUrl={gotoIntegration} urls={externalUrls} />
+            ),
           });
           return;
         }
@@ -736,7 +772,8 @@ export const AddProviderComponent: FC<{
                   item.isExternal,
                   item.isWeb3,
                   item.isChromeExtension,
-                  item.customFields
+                  item.customFields,
+                  item.externalUrls
                 )}
                 {...(!!item.toolTip
                   ? {

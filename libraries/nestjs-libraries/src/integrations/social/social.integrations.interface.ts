@@ -262,9 +262,15 @@ export interface SocialProvider
   // Asked for at connect only when automations are on (see requestedScopes),
   // never required: a connect without them still works
   optionalScopes?: string[];
+  // servers offered as buttons above the text field for `externalUrl`
+  externalUrls?: () => string[];
   externalUrl?: (
     url: string
-  ) => Promise<{ client_id: string; client_secret: string }>;
+  ) => Promise<{
+    client_id: string;
+    client_secret: string;
+    instanceUrl?: string; // the cleaned up url, when it differs from the typed one
+  }>;
   mention?: (
     token: string,
     data: { query: string },
