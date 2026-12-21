@@ -11,6 +11,7 @@ import { Integration } from '@prisma/client';
 import { makeSecureId } from '@gitroom/nestjs-libraries/services/make.secure.id';
 import { DevToSettingsDto } from '@gitroom/nestjs-libraries/dtos/posts/providers-settings/dev.to.settings.dto';
 import { Tool } from '@gitroom/nestjs-libraries/integrations/tool.decorator';
+import { hasExtension } from '@gitroom/helpers/utils/has.extension';
 
 export class DevToProvider extends SocialAbstract implements SocialProvider {
   override maxConcurrentJob = 3; // Dev.to has moderate publishing limits
@@ -145,6 +146,27 @@ export class DevToProvider extends SocialAbstract implements SocialProvider {
     }));
   }
 
+  // Newsmast: attachments were dropped, add them at the end of the article.
+  // Dev.to cannot play an uploaded video, so a video is added as a link
+  private buildContent(post: PostDetails): string {
+    const mediaContent = (post.media || [])
+      // already the cover or in the text
+      .filter(
+        (m) =>
+          m.path !== post.settings?.main_image?.path &&
+          !post.message.includes(m.path)
+      )
+      .map((m) =>
+        hasExtension(m.path, 'mp4')
+          ? `[${m.alt || 'Video'}](${m.path})`
+          : `![${m.alt || ''}](${m.path})`
+      )
+      .join('\n\n');
+    return mediaContent
+      ? `${post.message}\n\n${mediaContent}`
+      : post.message;
+  }
+
   async post(
     id: string,
     accessToken: string,
@@ -158,7 +180,7 @@ export class DevToProvider extends SocialAbstract implements SocialProvider {
         body: JSON.stringify({
           article: {
             title: settings.title,
-            body_markdown: postDetails?.[0].message,
+            body_markdown: this.buildContent(postDetails[0]),
             published: true,
             ...(settings?.main_image?.path
               ? { main_image: settings?.main_image?.path }
