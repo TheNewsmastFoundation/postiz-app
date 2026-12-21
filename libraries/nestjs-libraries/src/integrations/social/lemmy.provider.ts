@@ -18,6 +18,7 @@ import { AuthService } from '@gitroom/helpers/auth/auth.service';
 import { LemmySettingsDto } from '@gitroom/nestjs-libraries/dtos/posts/providers-settings/lemmy.dto';
 import { getSsrfSafeDispatcher } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
 import { Tool } from '@gitroom/nestjs-libraries/integrations/tool.decorator';
+import { hasExtension } from '@gitroom/helpers/utils/has.extension';
 
 export class LemmyProvider extends SocialAbstract implements SocialProvider {
   override maxConcurrentJob = 3; // Lemmy instances typically have moderate limits
@@ -255,6 +256,18 @@ export class LemmyProvider extends SocialAbstract implements SocialProvider {
     return { jwt, service: body.service };
   }
 
+  // Newsmast: pictures that are not the post's own link go in the text
+  private buildContent(message: string, media: PostDetails['media']): string {
+    const mediaContent = (media || [])
+      .map((m) =>
+        hasExtension(m.path, 'mp4')
+          ? `[${m.alt || 'Video'}](${m.path})`
+          : `![${m.alt || ''}](${m.path})`
+      )
+      .join('\n\n');
+    return mediaContent ? `${message}\n\n${mediaContent}` : message;
+  }
+
   async post(
     id: string,
     accessToken: string,
@@ -274,17 +287,24 @@ export class LemmyProvider extends SocialAbstract implements SocialProvider {
           body: JSON.stringify({
             community_id: +lemmy.value.id,
             name: lemmy.value.title,
-            body: firstPost.message,
+            body: this.buildContent(
+              firstPost.message,
+              firstPost.media?.slice(1)
+            ),
             ...(lemmy.value.url
               ? {
                   url:
                     lemmy.value.url.indexOf('http') === -1
                       ? `https://${lemmy.value.url}`
                       : lemmy.value.url,
+                  ...(firstPost.media?.length
+                    ? { custom_thumbnail: firstPost.media[0].path }
+                    : {}),
                 }
-              : {}),
-            ...(firstPost.media?.length
-              ? { custom_thumbnail: firstPost.media[0].path }
+              : // Newsmast: Lemmy only shows a thumbnail next to a link, so
+              // without one the picture itself is the link (an image post)
+              firstPost.media?.length
+              ? { url: firstPost.media[0].path }
               : {}),
             nsfw: false,
           }),
@@ -336,7 +356,7 @@ export class LemmyProvider extends SocialAbstract implements SocialProvider {
           dispatcher: getSsrfSafeDispatcher(),
           body: JSON.stringify({
             post_id: +singlePostId,
-            content: commentPost.message,
+            content: this.buildContent(commentPost.message, commentPost.media),
           }),
           method: 'POST',
           headers: {
@@ -499,7 +519,10 @@ export class LemmyProvider extends SocialAbstract implements SocialProvider {
 
     return communities.map((p: any) => ({
       title: p.community.title,
-      name: p.community.title,
+      // Newsmast: show the server, communities often share a title
+      name: `${p.community.title} (!${p.community.name}@${
+        new URL(p.community.actor_id).host
+      })`,
       id: p.community.id,
     }));
   }

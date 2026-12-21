@@ -13,7 +13,8 @@ import { Integration } from '@prisma/client';
 import { makeSecureId } from '@gitroom/nestjs-libraries/services/make.secure.id';
 import { WordpressDto } from '@gitroom/nestjs-libraries/dtos/posts/providers-settings/wordpress.dto';
 import slugify from 'slugify';
-import { isPlainObject } from 'lodash';
+import { escape, isPlainObject } from 'lodash';
+import { hasExtension } from '@gitroom/helpers/utils/has.extension';
 // import FormData from 'form-data';
 import { Tool } from '@gitroom/nestjs-libraries/integrations/tool.decorator';
 import { Rules } from '@gitroom/nestjs-libraries/chat/rules.description.decorator';
@@ -23,7 +24,7 @@ import { string } from 'yup';
 const WORDPRESS_USER_AGENT = 'Postiz/1.0 (+https://postiz.com)';
 
 @Rules(
-  'WordPress publishes the content as an article: pictures go inside the content as <img src="..."> where they should appear, the src must be a picture from the media library (upload it with uploadFromUrlTool first), attachments are not published, the cover picture is the main_image setting'
+  'WordPress publishes the content as an article: pictures go inside the content as <img src="..."> where they should appear, the src must be a picture from the media library (upload it with uploadFromUrlTool first), attachments are added at the end of the content, the cover picture is the main_image setting'
 )
 export class WordpressProvider
   extends SocialAbstract
@@ -295,6 +296,24 @@ export class WordpressProvider
     }));
   }
 
+  // Newsmast: attachments were dropped, add them at the end of the content
+  private buildContent(post: PostDetails<WordpressDto>): string {
+    const mediaContent = (post.media || [])
+      // already the cover or in the text
+      .filter(
+        (m) =>
+          m.path !== post.settings?.main_image?.path &&
+          !post.message.includes(m.path)
+      )
+      .map((m) =>
+        hasExtension(m.path, 'mp4')
+          ? `<p><video controls src="${escape(m.path)}"></video></p>`
+          : `<p><img src="${escape(m.path)}" alt="${escape(m.alt || '')}"></p>`
+      )
+      .join('');
+    return `${post.message}${mediaContent}`;
+  }
+
   async post(
     id: string,
     accessToken: string,
@@ -371,7 +390,7 @@ export class WordpressProvider
         method: 'POST',
         body: JSON.stringify({
           title: postDetails?.[0]?.settings?.title,
-          content: postDetails?.[0]?.message,
+          content: this.buildContent(postDetails[0]),
           slug: slugify(postDetails?.[0]?.settings?.title, {
             lower: true,
             strict: true,
