@@ -6,8 +6,17 @@ import {
 } from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
 import { makeSecureId } from '@gitroom/nestjs-libraries/services/make.secure.id';
 import dayjs from 'dayjs';
-import { SocialAbstract } from '@gitroom/nestjs-libraries/integrations/social.abstract';
-import { getPublicKey, Relay, finalizeEvent, SimplePool } from 'nostr-tools';
+import {
+  BadBody,
+  SocialAbstract,
+} from '@gitroom/nestjs-libraries/integrations/social.abstract';
+import {
+  getPublicKey,
+  Relay,
+  finalizeEvent,
+  SimplePool,
+  nip19,
+} from 'nostr-tools';
 
 import WebSocket from 'ws';
 import { AuthService } from '@gitroom/helpers/auth/auth.service';
@@ -33,7 +42,8 @@ export class NostrProvider extends SocialAbstract implements SocialProvider {
   isBetweenSteps = false;
   scopes = [] as string[];
   editor = 'normal' as const;
-  toolTip = 'Make sure you private a HEX key of your Nostr private key, you can get it from websites like iris.to'
+  toolTip =
+    'Use your Nostr private key, it starts with nsec1 or has 64 characters (HEX)';
 
   maxLength() {
     return 100000;
@@ -71,9 +81,29 @@ export class NostrProvider extends SocialAbstract implements SocialProvider {
     };
   }
 
+  // Newsmast: accept nsec1 keys and refuse anything else that is not HEX, it
+  // used to be read as a different key and connected the wrong account
   private secretKey(password: string) {
+    const key = password.trim();
+    try {
+      if (key.startsWith('nsec1')) {
+        return nip19.decode(key as `nsec1${string}`).data;
+      }
+    } catch (err) {
+      // the error holds the key, so it is not logged or passed on
+    }
+
+    if (!/^[0-9a-f]{64}$/i.test(key)) {
+      throw new BadBody(
+        this.identifier,
+        '{}',
+        '{}',
+        'Invalid Nostr private key, please reconnect the channel'
+      );
+    }
+
     return Uint8Array.from(
-      (password.match(/.{1,2}/g) || []).map((byte: any) => parseInt(byte, 16))
+      (key.match(/.{1,2}/g) || []).map((byte: any) => parseInt(byte, 16))
     );
   }
 
@@ -102,37 +132,34 @@ export class NostrProvider extends SocialAbstract implements SocialProvider {
     return {};
   }
 
-  private async publish(pubkey: string, event: any) {
-    let id = '';
+  // Newsmast: return the id of the event we sent, it used to be the first post
+  // a relay had for the account, so the link was wrong or undefined
+  private async publish(event: any) {
+    let published = false;
     for (const relay of list) {
       try {
         const relayInstance = await Relay.connect(relay);
-        const value = new Promise<any>((resolve) => {
-          relayInstance.subscribe([{ kinds: [1], authors: [pubkey] }], {
-            eoseTimeout: 6000,
-            onevent: (event) => {
-              resolve(event);
-            },
-            oneose: () => {
-              resolve({});
-            },
-            onclose: () => {
-              resolve({});
-            },
-          });
-        });
-
-        await relayInstance.publish(event);
-        const all = await value;
-        relayInstance.close();
-        // relayInstance.close();
-        id = id || all?.id;
+        try {
+          await relayInstance.publish(event);
+          published = true;
+        } finally {
+          relayInstance.close();
+        }
       } catch (err) {
         /**empty**/
       }
     }
 
-    return id;
+    if (!published) {
+      throw new BadBody(
+        this.identifier,
+        '{}',
+        '{}',
+        'None of the Nostr relays accepted the post, please try again later'
+      );
+    }
+
+    return event.id;
   }
 
   async authenticate(params: {
@@ -187,7 +214,7 @@ export class NostrProvider extends SocialAbstract implements SocialProvider {
       this.secretKey(password)
     );
 
-    const eventId = await this.publish(id, textEvent);
+    const eventId = await this.publish(textEvent);
 
     return [
       {
@@ -224,7 +251,7 @@ export class NostrProvider extends SocialAbstract implements SocialProvider {
       this.secretKey(password)
     );
 
-    const eventId = await this.publish(id, textEvent);
+    const eventId = await this.publish(textEvent);
 
     return [
       {
